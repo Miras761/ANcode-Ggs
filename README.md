@@ -29,3 +29,7 @@ This repository contains a complete, from-scratch rewrite of the game Angry Neig
 2. Open Unity Hub and install Unity 2021.3.45f2 or higher
 3. Add project folder to the project list and open it
 4. Watch tutorials on YouTube or read the manual (soon)
+
+## This version
+
+This is a modified version by GGS Company (miras761), December 2026 – January 2027, based on the CFT project at commit `0718326`. It is an unofficial fan project, not made or endorsed by Invictus Studio. Authors, licence and third-party rights are described in [ORIGIN.md](ORIGIN.md) (in Russian). The code is under the [GNU GPL v3](LICENSE).
