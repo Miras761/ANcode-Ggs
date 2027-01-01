@@ -7,7 +7,7 @@ TerrainLayer:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: layer_asphalt_152023054508611406
-  m_DiffuseTexture: {fileID: 2800000, guid: f94a236814b7cf244908af591dd30233, type: 3}
+  m_DiffuseTexture: {fileID: 2800000, guid: b8ae6bc94cb13f74e9289c75ec97e0c2, type: 3}
   m_NormalMapTexture: {fileID: 0}
   m_MaskMapTexture: {fileID: 0}
   m_TileSize: {x: 5, y: 5}

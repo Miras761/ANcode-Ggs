@@ -107,3 +107,7 @@ InitTestScene*.unity*
 .vscode/
 Angry Neighbor Recode_BurstDebugInformation/
 AnRecodeV3Release_mapping.txt
+
+# Excerpt of a commercial song, for the personal build only
+/Assets/7_NewYear/Audio/ChaseRun.wav
+/Assets/7_NewYear/Audio/ChaseRun.wav.meta
