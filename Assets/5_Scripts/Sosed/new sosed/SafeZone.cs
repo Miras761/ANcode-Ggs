@@ -103,22 +103,30 @@ public class SafeZone : MonoBehaviour
             return;
 
         int id = player.gameObject.GetInstanceID();
+        // Contains() also drops a stale entry, left when the player was moved without OnTriggerExit
+        bool entered = !Contains(player.transform);
         if (!localOccupants.TryGetValue(id, out int localCount))
         {
+            entered = true;
             localOccupants[id] = 1;
             if (OccupancyCounts.TryGetValue(id, out int count))
                 OccupancyCounts[id] = count + 1;
             else
                 OccupancyCounts[id] = 1;
-
-            HandlePlayerEntered(player);
         }
-        else if (incrementColliderCount)
+        else
         {
-            localOccupants[id] = localCount + 1;
+            if (incrementColliderCount)
+                localOccupants[id] = localCount + 1;
+
+            if (!OccupancyCounts.ContainsKey(id))
+                OccupancyCounts[id] = 1;
         }
 
         OccupancyTouchTimes[id] = Time.time;
+
+        if (entered)
+            HandlePlayerEntered(player);
     }
 
     private void HandlePlayerEntered(FP_Controller player)

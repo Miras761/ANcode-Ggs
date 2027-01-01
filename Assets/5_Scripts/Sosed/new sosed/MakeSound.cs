@@ -2,20 +2,13 @@ using UnityEngine;
 
 public static class AISoundManager
 {
+    // Tells every neighbor within the radius that something loud happened here.
     public static void MakeSound(Vector3 position, float radius)
     {
-        // Находим всех врагов в радиусе звука
-        Collider[] hits = Physics.OverlapSphere(position, radius);
-        
-        foreach (var hit in hits)
+        foreach (var enemy in Object.FindObjectsByType<node_AIMovement>(FindObjectsSortMode.None))
         {
-            var enemy = hit.GetComponent<node_AIMovement>();
-            if (enemy == null) enemy = hit.GetComponentInParent<node_AIMovement>();
-
-            if (enemy != null)
-            {
-                // Сосем хуй
-            }
+            if (Vector3.Distance(enemy.transform.position, position) <= radius)
+                enemy.HearNoise(position);
         }
     }
 }

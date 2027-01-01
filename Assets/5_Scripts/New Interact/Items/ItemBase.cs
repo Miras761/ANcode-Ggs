@@ -15,6 +15,13 @@ public abstract class ItemBase : MonoBehaviour, IItem
     protected AudioSource audioSource;
     private float lastHitTime;
 
+    // Only things the player let go of attract the neighbor, not props settling on their own
+    private bool noisyAfterThrow;
+    private const float MinNoiseSpeed = 2.5f;
+    private const float LoudestNoiseSpeed = 10f;
+    private const float MinNoiseRadius = 6f;
+    private const float MaxNoiseRadius = 18f;
+
     // --- НОВОЕ: Запоминаем родной размер ---
     public Vector3 InitialScale { get; private set; }
     private System.Collections.Generic.Dictionary<Transform, int> originalLayers = new System.Collections.Generic.Dictionary<Transform, int>();
@@ -50,6 +57,7 @@ public abstract class ItemBase : MonoBehaviour, IItem
     public virtual void OnPickup(GameObject holder)
     {
         this.holder = holder;
+        noisyAfterThrow = false;
 
         var worldItem = GetComponent<WorldItem>();
         if (worldItem != null)
@@ -95,6 +103,7 @@ public abstract class ItemBase : MonoBehaviour, IItem
         if (rb) rb.isKinematic = false;
         SetCollidersEnabled(true);
         if (rb) rb.velocity = velocity;
+        noisyAfterThrow = true;
     }
 
     // --- Обработка звука удара о землю ---
@@ -110,6 +119,7 @@ public abstract class ItemBase : MonoBehaviour, IItem
         if (collision.relativeVelocity.sqrMagnitude < 0.5f) return;
 
         lastHitTime = Time.time;
+        AlertNeighbor(collision);
         int hitLayer = collision.gameObject.layer;
         AudioClip clipToPlay = definition.defaultHitGroundSound;
 
@@ -137,6 +147,16 @@ public abstract class ItemBase : MonoBehaviour, IItem
             float volume = Mathf.Clamp01(collision.relativeVelocity.magnitude / 8f);
             audioSource.PlayOneShot(clipToPlay, volume);
         }
+    }
+
+    private void AlertNeighbor(Collision collision)
+    {
+        float speed = collision.relativeVelocity.magnitude;
+        if (!noisyAfterThrow || speed < MinNoiseSpeed) return;
+
+        noisyAfterThrow = false;
+        float loudness = Mathf.InverseLerp(MinNoiseSpeed, LoudestNoiseSpeed, speed);
+        AISoundManager.MakeSound(transform.position, Mathf.Lerp(MinNoiseRadius, MaxNoiseRadius, loudness));
     }
 
     protected void SetCollidersEnabled(bool enabled)

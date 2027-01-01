@@ -46,6 +46,9 @@ public class node_AIMovement : MonoBehaviour
 		[Tooltip("Multiplies the agents animation speed. Best left at 1")]
 		public float m_AnimSpeedMultiplier = 1f;
 
+		[Tooltip("Multiplies the animation speed while chasing, so the legs keep up with a high chaseSpeed")]
+		public float chaseAnimSpeedMultiplier = 1.6f;
+
 		[Tooltip("Adjust the speed the agent looks at the player")]
 		public float rotateSpeed = 7f;
 
@@ -151,6 +154,25 @@ public class node_AIMovement : MonoBehaviour
 		public float stopDistanceAdjust = 0.5f;
 	}
 
+	[Serializable]
+	public class HearingOptions
+	{
+		[Tooltip("If true, the agent walks over to check noises (thrown items, broken windows).")]
+		public bool canHear = true;
+
+		[Tooltip("Noises closer than this are ignored, so the agent does not react to things he broke himself")]
+		public float ownNoiseDistance = 2f;
+
+		[Tooltip("How fast the agent walks to a noise, relative to his walk speed")]
+		public float investigateSpeedMultiplier = 1.4f;
+
+		[Tooltip("How long the agent stands at the noise before going back to his routine")]
+		public float investigateTime = 3f;
+
+		[Tooltip("Give up if the noise can't be reached within this time")]
+		public float investigateTimeout = 20f;
+	}
+
 	public AIType aiType;
 
 	[Tooltip("Main Interaction layers. Select all enemy, player and level geometry layers. Typically only 'default', 'player' and 'enemy' need to be selected.")]
@@ -179,6 +201,9 @@ public class node_AIMovement : MonoBehaviour
 
 	[SerializeField]
 	public AdvancedOptions advancedSettings = new AdvancedOptions();
+
+	[SerializeField]
+	public HearingOptions hearingSettings = new HearingOptions();
 
 	[SerializeField]
 	public List<Transform> patrolNodes = new List<Transform>();
@@ -301,6 +326,12 @@ public class node_AIMovement : MonoBehaviour
 	private Coroutine nodeWanderCoroutine;
 
 	private Coroutine audioFadeCoroutine;
+
+	private float lastPathRequest;
+
+	private Coroutine safeZoneResume;
+
+	private Coroutine investigateCoroutine;
 
 	private bool signal;
 
@@ -731,7 +762,8 @@ public class node_AIMovement : MonoBehaviour
 		
 		if (myAnim != null)
 		{
-			myAnim.UpdateAnimator(m_ForwardAmount, 0f, speedSettings.smoothMove, speedSettings.m_AnimSpeedMultiplier);
+			float animSpeed = speedSettings.m_AnimSpeedMultiplier * (chase ? speedSettings.chaseAnimSpeedMultiplier : 1f);
+			myAnim.UpdateAnimator(m_ForwardAmount, 0f, speedSettings.smoothMove, animSpeed);
 		}
 	}
 
@@ -792,6 +824,19 @@ public class node_AIMovement : MonoBehaviour
 		{
 			InvokeRepeating("alertOthers", 0.1f, UnityEngine.Random.Range(1f, 1.5f));
 		}
+		// A pause at a patrol node would otherwise end mid-chase and send him back to the patrol
+		if (nodeWanderCoroutine != null)
+		{
+			StopCoroutine(nodeWanderCoroutine);
+			nodeWanderCoroutine = null;
+		}
+		// Losing the player at the safe zone stops the agent, a new chase has to release it
+		if (safeZoneResume != null)
+		{
+			StopCoroutine(safeZoneResume);
+			safeZoneResume = null;
+		}
+		agent.isStopped = false;
 		moveToWanderSpot = false;
 		moveToGoalNode = false;
 		cautious = false;
@@ -799,6 +844,7 @@ public class node_AIMovement : MonoBehaviour
 		canSeePlayer = playerInSight;
 		agent.speed = speedSettings.chaseSpeed;
 		chase = true;
+		StopCoroutine("updatePlayerPos");
 		StartCoroutine("updatePlayerPos");
 	}
 
@@ -941,7 +987,12 @@ public class node_AIMovement : MonoBehaviour
 			}
 		}
 
-		agent.SetDestination(dest);
+		// Asking for a new path restarts the one still being calculated, so a long path might never be ready
+		if (!agent.pathPending || Time.time - lastPathRequest > 1f)
+		{
+			agent.SetDestination(dest);
+			lastPathRequest = Time.time;
+		}
 		yield return new WaitForSeconds(advancedSettings.playerUpdateInterval);
 		if (chase)
 		{
@@ -1099,6 +1150,89 @@ public class node_AIMovement : MonoBehaviour
 		return chase;
 	}
 
+	public bool IsInvestigating()
+	{
+		return investigateCoroutine != null;
+	}
+
+	// Called by AISoundManager when something loud happens within earshot.
+	// Returns true if the agent decided to go and check it.
+	public bool HearNoise(Vector3 noisePosition)
+	{
+		if (!hearingSettings.canHear || !isActiveAndEnabled || agent == null || !agent.isOnNavMesh) return false;
+		// Investigating hands control back to the node patrol, so it needs one to return to
+		if (!useNodeWander || myNodes.Count == 0) return false;
+		if (chase || checkingForPlayer || campLastKnownSpot || agent.isStopped) return false;
+		if (Time.time < ignorePlayerUntilTime || SafeZone.Contains(target)) return false;
+		if (Vector3.Distance(base.transform.position, noisePosition) <= hearingSettings.ownNoiseDistance) return false;
+
+		NavMeshHit navHit;
+		if (!NavMesh.SamplePosition(noisePosition, out navHit, 4f, NavMesh.AllAreas)) return false;
+
+		StopInvestigating();
+		if (nodeWanderCoroutine != null)
+		{
+			StopCoroutine(nodeWanderCoroutine);
+			nodeWanderCoroutine = null;
+		}
+		RevertPatrolNodeEffects();
+		moveToGoalNode = false;
+		investigateCoroutine = StartCoroutine(InvestigateNoise(navHit.position));
+		return true;
+	}
+
+	private IEnumerator InvestigateNoise(Vector3 point)
+	{
+		agent.speed = speedSettings.walkSpeed * hearingSettings.investigateSpeedMultiplier;
+		agent.SetDestination(point);
+
+		float giveUpTime = Time.time + hearingSettings.investigateTimeout;
+		while (Time.time < giveUpTime && (agent.pathPending || agent.remainingDistance > agent.stoppingDistance + advancedSettings.stopDistanceAdjust))
+		{
+			yield return null;
+			if (chase)
+			{
+				investigateCoroutine = null;
+				yield break;
+			}
+		}
+
+		agent.ResetPath();
+		float leaveTime = Time.time + hearingSettings.investigateTime;
+		while (Time.time < leaveTime || checkingForPlayer)
+		{
+			yield return null;
+			if (chase)
+			{
+				investigateCoroutine = null;
+				yield break;
+			}
+		}
+
+		investigateCoroutine = null;
+		goalNode = myNodes[UnityEngine.Random.Range(0, myNodes.Count)];
+		moveToGoalNode = true;
+		agent.speed = speedSettings.walkSpeed;
+		agent.SetDestination(goalNode.position);
+	}
+
+	// These are normally cleared by the coroutines themselves. If one is killed halfway,
+	// the flag would stay set and the agent would stop noticing the player.
+	private void ClearCoroutineFlags()
+	{
+		checkingForPlayer = false;
+		timerReset = false;
+		campLastKnownSpot = false;
+		lostTrailCheck = false;
+	}
+
+	private void StopInvestigating()
+	{
+		if (investigateCoroutine == null) return;
+		StopCoroutine(investigateCoroutine);
+		investigateCoroutine = null;
+	}
+
 	public void LosePlayerToSafeZone()
 	{
 		if (!chase)
@@ -1106,7 +1240,9 @@ public class node_AIMovement : MonoBehaviour
 			ignorePlayerUntilTime = Time.time + safeZoneIgnoreTime;
 			return;
 		}
+		StopInvestigating();
 		StopAllCoroutines();
+		ClearCoroutineFlags();
 		CancelInvoke();
 		chase = false;
 		attackOk = false;
@@ -1129,7 +1265,7 @@ public class node_AIMovement : MonoBehaviour
 		if (anim == null) anim = GetComponentInChildren<Animator>();
 		if (anim != null) anim.SetTrigger("E_Lost");
 
-		StartCoroutine(SafeZoneResume());
+		safeZoneResume = StartCoroutine(SafeZoneResume());
 	}
 
 	private IEnumerator SafeZoneResume()
@@ -1160,7 +1296,9 @@ public class node_AIMovement : MonoBehaviour
 
 	public void StopHunt(float ignoreTime, bool immediateAudioStop = false)
 	{
+		StopInvestigating();
 		StopAllCoroutines();
+		ClearCoroutineFlags();
 		CancelInvoke();
 		chase = false;
 		attackOk = false;
@@ -1190,6 +1328,7 @@ public class node_AIMovement : MonoBehaviour
 
 	public void ResetAfterCatch(float ignoreTime, bool immediateAudioStop = false)
 	{
+		StopInvestigating();
 		chase = false;
 		attackOk = false;
 		canSeePlayer = false;

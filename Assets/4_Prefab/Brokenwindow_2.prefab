@@ -854,7 +854,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: bae3b9e3d4325a2438ce470239572544, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  makeSound: 0
+  makeSound: 1
   soundTransform: {fileID: 0}
   maxTime: 3
 --- !u!1 &1403218801872059
